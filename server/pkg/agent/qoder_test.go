@@ -36,7 +36,17 @@ while IFS= read -r line; do
       printf '{"jsonrpc":"2.0","method":"session/notification","params":{"sessionId":"ses_fake","update":{"type":"AgentMessageChunk","content":{"type":"text","text":"ok"}}}}\n'
       printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn","usage":{"inputTokens":1,"outputTokens":2}}}\n' "$id"
       if [ -n "$QODER_LATE_CHUNK" ]; then
-        sleep 0.05
+        # MARO-536: this used to be "sleep 0.05", which forks /bin/sleep —
+        # under whole-package load that fork measured well past the sleep
+        # itself (cold spawns in this package measured 100-309ms in CI, see
+        # TestCodexExecuteRetriesAfterSignaledProcessIsReaped), so the
+        # "late" chunk landed past the 100ms notification-quiet window
+        # TestMain installs and the drain cut it off mid-flight. A builtin
+        # arithmetic spin keeps the two stdout writes a few fork-free
+        # milliseconds apart — still after the response line, still well
+        # inside the quiet window on a loaded host.
+        i=0
+        while [ "$i" -lt 100 ]; do i=$((i+1)); done
         printf '{"jsonrpc":"2.0","method":"session/notification","params":{"sessionId":"ses_fake","update":{"type":"AgentMessageChunk","content":{"type":"text","text":" tail"}}}}\n'
       fi
       exit 0
@@ -1027,7 +1037,12 @@ func TestQoderDrainsNotificationsAfterPromptResponse(t *testing.T) {
 		t.Fatalf("new qoder backend: %v", err)
 	}
 
-	session, err := backend.Execute(context.Background(), "task", ExecOptions{Timeout: 5 * time.Second})
+	// Timeout 30s (MARO-536): the drain waits out the notification-quiet
+	// window after the response, and under whole-package load the fake's
+	// writes — and the reader's observation of them — stretch well past the
+	// idle numbers. A 5s session budget turns that load into a spurious
+	// status="timeout"; 30s matches the sibling late-output tests below.
+	session, err := backend.Execute(context.Background(), "task", ExecOptions{Timeout: 30 * time.Second})
 	if err != nil {
 		t.Fatalf("execute: %v", err)
 	}
@@ -1036,11 +1051,20 @@ func TestQoderDrainsNotificationsAfterPromptResponse(t *testing.T) {
 		}
 	}()
 
-	result := <-session.Result
-	if result.Status != "completed" {
-		t.Fatalf("expected completed, got status=%q error=%q", result.Status, result.Error)
-	}
-	if !strings.Contains(result.Output, "ok tail") {
-		t.Fatalf("late output was truncated: %q", result.Output)
+	// Bounded wait (MARO-536): a naked receive here hangs the test — and the
+	// package — forever if the drain regresses into a deadlock.
+	select {
+	case result, ok := <-session.Result:
+		if !ok {
+			t.Fatal("result channel closed without a value")
+		}
+		if result.Status != "completed" {
+			t.Fatalf("expected completed, got status=%q error=%q", result.Status, result.Error)
+		}
+		if !strings.Contains(result.Output, "ok tail") {
+			t.Fatalf("late output was truncated: %q", result.Output)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("timeout waiting for qoder result")
 	}
 }

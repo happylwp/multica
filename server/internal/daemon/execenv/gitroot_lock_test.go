@@ -265,7 +265,17 @@ func TestRunGitSurfacesStderrInTheError(t *testing.T) {
 	if err == nil {
 		t.Fatal("rev-parse of a bogus ref succeeded")
 	}
-	if !strings.Contains(err.Error(), "fatal:") {
+	// Language-independent: git children run under LC_ALL=C (gitChildEnv), so
+	// "fatal:" would work here, but the regression this test guards is "the
+	// stderr text made it into the error" — assert exactly that, without
+	// betting the assertion on git's translation of the day. withGitStderr
+	// renders the error as "<git's stderr>: exit status N"; stderr present
+	// means a non-empty prefix ahead of that suffix.
+	const suffix = ": exit status 128"
+	if !strings.HasSuffix(err.Error(), suffix) {
+		t.Fatalf("error shape = %q, want git's stderr followed by %q", err, suffix)
+	}
+	if prefix := strings.TrimSpace(strings.TrimSuffix(err.Error(), suffix)); prefix == "" {
 		t.Errorf("error dropped git's stderr: %v", err)
 	}
 }
