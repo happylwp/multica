@@ -2542,12 +2542,33 @@ func runGitEnv(dir string, extraEnv []string, args ...string) (string, error) {
 
 	full := append([]string{"-C", dir}, args...)
 	cmd := exec.CommandContext(ctx, "git", full...)
-	if len(extraEnv) > 0 {
-		cmd.Env = append(os.Environ(), extraEnv...)
-	}
+	cmd.Env = gitChildEnv(extraEnv)
 	cmd.WaitDelay = 5 * time.Second
 	out, err := cmd.CombinedOutput()
 	return string(out), err
+}
+
+// gitChildEnv returns the environment every git child in this package runs
+// with: the parent's, plus a pinned C locale.
+//
+// Git translates its diagnostics, and this package depends on their text.
+// branchUnavailable matches "already used by worktree" to know a dispatch
+// must fork onto a fallback branch — under a translated locale (e.g.
+// LC_ALL=zh_CN.UTF-8) that match silently fails and the dispatch fails with
+// git's raw error instead. Pinning LC_ALL=C keeps git's machine-matched
+// output stable whatever locale the daemon inherited. An inherited LC_ALL is
+// dropped first: with the key duplicated, which entry wins is up to libc's
+// getenv, not up to us.
+func gitChildEnv(extraEnv []string) []string {
+	parent := os.Environ()
+	env := make([]string, 0, len(parent)+len(extraEnv)+1)
+	for _, kv := range parent {
+		if strings.HasPrefix(kv, "LC_ALL=") {
+			continue
+		}
+		env = append(env, kv)
+	}
+	return append(append(env, "LC_ALL=C"), extraEnv...)
 }
 
 // runGitTrimmed runs git for its stdout value, discarding stderr so a
@@ -2580,6 +2601,7 @@ func runGitStdout(dir string, args ...string) (string, error) {
 
 	full := append([]string{"-C", dir}, args...)
 	cmd := exec.CommandContext(ctx, "git", full...)
+	cmd.Env = gitChildEnv(nil)
 	cmd.WaitDelay = 5 * time.Second
 	out, err := cmd.Output()
 	if err != nil {
