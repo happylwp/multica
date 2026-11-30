@@ -37,7 +37,20 @@ func clearGitConfigEnv(t *testing.T) {
 func TestGitEnv(t *testing.T) {
 	// Not parallel: clearGitConfigEnv mutates process-wide env.
 	clearGitConfigEnv(t)
+	t.Setenv("LC_ALL", "zh_CN.UTF-8")
 	env := gitEnv()
+
+	// isBranchCollisionError matches English git diagnostics. An inherited
+	// locale must not survive as a second LC_ALL: libc's getenv picks one.
+	var locales []string
+	for _, entry := range env {
+		if strings.HasPrefix(entry, "LC_ALL=") {
+			locales = append(locales, entry)
+		}
+	}
+	if len(locales) != 1 || locales[0] != "LC_ALL=C" {
+		t.Errorf("gitEnv() LC_ALL = %q, want [LC_ALL=C]", locales)
+	}
 
 	// Must contain GIT_TERMINAL_PROMPT=0.
 	found := false

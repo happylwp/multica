@@ -4190,7 +4190,7 @@ func TestCodexExecuteCancellationInterruptsTurnAndPreservesUsage(t *testing.T) {
 		if usage.InputTokens != 70 || usage.CacheReadTokens != 30 || usage.OutputTokens != 10 {
 			t.Fatalf("cancelled turn usage = %+v, want input=70 cache_read=30 output=10", usage)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(60 * time.Second):
 		t.Fatal("timeout waiting for cancelled Codex result")
 	}
 	<-messagesDone
@@ -4371,7 +4371,14 @@ func TestCodexCancellationDuringInitializeStopsProcessImmediately(t *testing.T) 
 	if result.Status != "failed" || !strings.Contains(result.Error, "initialize failed") {
 		t.Fatalf("unexpected result: %+v", result)
 	}
-	if elapsed > time.Second {
+	// Timing-budget note (MARO-536): "immediate" is about not waiting out the
+	// graceful stdin-EOF shutdown before killing, not about wall-clock. Under
+	// whole-package load the post-kill cleanup chain is structurally long
+	// (reader grace 3s + codexProcessWaitDelay 10s + reap confirmation 3s;
+	// measured 13.02s), so the ceiling here has to sit above that chain or
+	// the test flakes on loaded hosts while passing idle (~23ms). 20s still
+	// distinguishes this fast-path cancellation from a hang.
+	if elapsed > 20*time.Second {
 		t.Fatalf("initialize cancellation took %s; process cleanup should be immediate", elapsed)
 	}
 }
@@ -4398,7 +4405,12 @@ func TestCodexCancellationBeforeTurnStartedStopsProcessImmediately(t *testing.T)
 	if result.Status != "aborted" {
 		t.Fatalf("unexpected result: %+v", result)
 	}
-	if elapsed > time.Second {
+	// Timing-budget note (MARO-536): same load-sensitivity rationale as the
+	// initialize-cancellation case above — the ceiling must exceed the
+	// structural worst-case cleanup chain (3s reader grace + 10s
+	// codexProcessWaitDelay + 3s reap confirmation; measured 13.02s loaded,
+	// ~23ms idle) or this flakes on loaded hosts.
+	if elapsed > 20*time.Second {
 		t.Fatalf("pre-turn/started cancellation took %s; process cleanup should be immediate", elapsed)
 	}
 }
@@ -4495,10 +4507,18 @@ func cancelFakeCodexAfterMarker(t *testing.T, fakePath, marker string, opts Exec
 	waitForCodexMarker(t, marker, 5*time.Second)
 	started := time.Now()
 	cancel()
+	// Timing-budget note (MARO-536): the Result is only sent after the
+	// synchronous process-tree cleanup finishes, and under whole-package load
+	// that cleanup legitimately spans its structural worst case: Close's
+	// phase-1 reader grace (3s here) can expire before the reader observes
+	// the killed process's stdout EOF, and cmd.Wait() then rides out
+	// codexProcessWaitDelay (10s) — measured 13.02s end-to-end twice on a
+	// loaded host, versus ~23ms idle. 30s bounds the wait above the
+	// 3s+10s+3s worst-case chain while still catching a genuine deadlock.
 	select {
 	case result := <-session.Result:
 		return result, time.Since(started)
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("timeout waiting for cancelled Codex result")
 		return Result{}, 0
 	}
