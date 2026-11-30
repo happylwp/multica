@@ -2249,13 +2249,17 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 				// WeChat / iLink. Listing is member-visible; QR bind + revoke
 				// are admin-only. POST .../wechat/qrcode/status is the
-				// Multica-side poll the settings page uses.
+				// Multica-side poll the settings page uses. Same human-actor
+				// gate as DingTalk, Weixin, and Telegram: an agent run never
+				// lists, binds, or revokes a personal WeChat installation.
 				r.Group(func(r chi.Router) {
 					r.Use(middleware.RequireWorkspaceMemberFromURL(queries, "id"))
+					r.Use(handler.RequireHumanActor)
 					r.Get("/wechat/installations", h.ListWechatInstallations)
 				})
 				r.Group(func(r chi.Router) {
 					r.Use(middleware.RequireWorkspaceRoleFromURL(queries, "id", "owner", "admin"))
+					r.Use(handler.RequireHumanActor)
 					r.Post("/wechat/qrcode", h.StartWechatQR)
 					r.Post("/wechat/qrcode/status", h.PollWechatQR)
 					r.Delete("/wechat/installations/{installationId}", h.RevokeWechatInstallation)
