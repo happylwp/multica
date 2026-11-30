@@ -1414,7 +1414,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// long polling, gated by MULTICA_WECHAT_SECRET_KEY (at-rest encryption
 	// of the iLink bot token and per-conversation context_token).
 	if wechatKey, err := secretbox.LoadKey("MULTICA_WECHAT_SECRET_KEY"); err == nil {
-		box, err := secretbox.New(wechatKey)
+		box, err := newSecretBox("MULTICA_WECHAT_SECRET_KEY", wechatKey)
 		if err != nil {
 			slog.Error("wechat: secretbox.New failed; wechat integration disabled", "error", err)
 		} else {
@@ -2252,10 +2252,12 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				// Multica-side poll the settings page uses.
 				r.Group(func(r chi.Router) {
 					r.Use(middleware.RequireWorkspaceMemberFromURL(queries, "id"))
+					r.Use(handler.RequireHumanActor)
 					r.Get("/wechat/installations", h.ListWechatInstallations)
 				})
 				r.Group(func(r chi.Router) {
 					r.Use(middleware.RequireWorkspaceRoleFromURL(queries, "id", "owner", "admin"))
+					r.Use(handler.RequireHumanActor)
 					r.Post("/wechat/qrcode", h.StartWechatQR)
 					r.Post("/wechat/qrcode/status", h.PollWechatQR)
 					r.Delete("/wechat/installations/{installationId}", h.RevokeWechatInstallation)
