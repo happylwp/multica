@@ -44,23 +44,35 @@ import (
 // caches and worktrees, so the ownership check adds no security value
 // and breaks CI environments where the runner UID differs from the
 // directory owner.
+//
+// LC_ALL=C is pinned because isBranchCollisionError matches git's English
+// "a branch named … already exists". Under a translated locale
+// (LC_ALL=zh_CN.UTF-8: 「一个名为 … 的分支已经存在」) the match misses and
+// the collision retry never runs. An inherited LC_ALL is dropped first:
+// with the key duplicated, which entry wins is up to libc's getenv.
 func gitEnv() []string {
-	base := os.Environ()
+	parent := os.Environ()
+	base := make([]string, 0, len(parent)+6)
 
 	// Find the existing GIT_CONFIG_COUNT so we append at the next index
 	// rather than overwriting any env-scoped git config (auth, URL
 	// rewrites, extra headers, etc.).
 	existing := 0
-	for _, e := range base {
+	for _, e := range parent {
+		if strings.HasPrefix(e, "LC_ALL=") {
+			continue
+		}
 		if strings.HasPrefix(e, "GIT_CONFIG_COUNT=") {
 			if n, err := strconv.Atoi(strings.TrimPrefix(e, "GIT_CONFIG_COUNT=")); err == nil {
 				existing = n
 			}
 		}
+		base = append(base, e)
 	}
 
 	idx := strconv.Itoa(existing)
 	return append(base,
+		"LC_ALL=C",
 		"GIT_TERMINAL_PROMPT=0",
 		"GCM_INTERACTIVE=never",
 		"GIT_CONFIG_COUNT="+strconv.Itoa(existing+1),
