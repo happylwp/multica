@@ -732,10 +732,12 @@ jobs:
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
           JOB_SCOPES: '{"backend-tests":"backend","backend-agent-tests":"backend","backend-darwin-vet":"backend","sqlc-check":"sqlc","go-vulnerability-scan":"backend","macos-runtime":"full","macos-processtree":"processtree","windows-execenv":"runtime","script-checks":"scripts","installer":"installer"}'
-          # fork-only: scheduled full runs queue for GitHub-hosted macOS runners
-          # at low priority and the platform cancels a never-started job after
-          # ~15 queued minutes. The gate tolerates exactly that shape; push and
-          # PR runs stay fail-closed because a developer is watching them.
+          # fork-only: scheduled full runs queue for GitHub-hosted macOS
+          # runners at low priority, and the platform gives up on a job that
+          # never gets a runner after ~15 queued minutes — result
+          # "abandoned" in the needs context ("cancelled" per the REST API).
+          # The gate tolerates exactly that shape; push and PR runs stay
+          # fail-closed because a developer is watching them.
           EVENT_NAME: ${{ github.event_name }}
           INFRA_CANCELLED_JOBS: macos-runtime,macos-processtree,installer
         run: node scripts/ci-scope.mjs gate
