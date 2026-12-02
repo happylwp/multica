@@ -25,19 +25,37 @@ export function decideScopes(event, filtered) {
   return outputs;
 }
 
-export function checkGate(needs, jobScopes) {
+export function checkGate(needs, jobScopes, opts = {}) {
   if (needs.changes?.result !== "success") {
     throw new Error("Path filtering did not succeed");
   }
+  // Scheduled full runs on this fork queue for GitHub-hosted macOS runners at
+  // low priority, and the platform gives up on a job that never gets a runner
+  // after ~15 queued minutes. In the needs context that shape reports result
+  // "abandoned" — the REST API calls the same job "cancelled", and the
+  // documented needs result enum lists neither, so match both spellings.
+  // That is capacity, not a regression, so a scheduled gate tolerates it only
+  // for the macOS-fleet jobs named by the caller and says how to retry.
+  // needs carries no step detail, so a job cancelled mid-run would pass here
+  // too — accepted: the tolerated jobs set no timeout-minutes (only the
+  // platform abandons them), and cancelling the whole run cancels this gate
+  // as well, so that path is unreachable. Every other event (and every
+  // non-macOS job, or any other result) stays fail-closed.
+  const toleratedResults = new Set(["cancelled", "abandoned"]);
+  const runnerStarved = opts.event === "schedule" ? new Set(opts.infraCancelledJobs ?? []) : new Set();
   for (const [job, scope] of Object.entries(jobScopes)) {
     const selected = needs.changes.outputs?.[scope];
     if (selected !== "true" && selected !== "false") {
       throw new Error(`Missing or invalid scope: ${scope}`);
     }
     const expected = selected === "true" ? "success" : "skipped";
-    if (needs[job]?.result !== expected) {
-      throw new Error(`${job}: expected ${expected}, got ${needs[job]?.result ?? "missing"}`);
+    const result = needs[job]?.result;
+    if (result === expected) continue;
+    if (selected === "true" && toleratedResults.has(result) && runnerStarved.has(job)) {
+      console.warn(`${job}: ${result} while queued for a macOS runner on a scheduled run — capacity, not a regression; re-run failed jobs to retry`);
+      continue;
     }
+    throw new Error(`${job}: expected ${expected}, got ${result ?? "missing"}`);
   }
   // A newly added dependency must have a declared scope before the gate can pass.
   for (const job of Object.keys(needs)) {
@@ -57,7 +75,10 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
         break;
       }
       case "gate":
-        checkGate(JSON.parse(process.env.NEEDS_JSON), JSON.parse(process.env.JOB_SCOPES));
+        checkGate(JSON.parse(process.env.NEEDS_JSON), JSON.parse(process.env.JOB_SCOPES), {
+          event: process.env.EVENT_NAME,
+          infraCancelledJobs: process.env.INFRA_CANCELLED_JOBS?.split(",").map((job) => job.trim()).filter(Boolean) ?? [],
+        });
         console.log("All selected CI jobs succeeded; only unselected jobs were skipped.");
         break;
       default:

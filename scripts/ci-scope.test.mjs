@@ -207,6 +207,129 @@ for (const gate of ["frontend", "backend"]) {
   });
 }
 
+// This fork's scheduled full runs queue for GitHub-hosted macOS runners at low
+// priority, and the platform gives up on a job that never gets a runner after
+// ~15 queued minutes. In the needs context that job reports result
+// "abandoned" — the REST API calls the same job "cancelled", so API-driven
+// tests drifted from production once already (PR #32's first revision matched
+// only "cancelled" and never fired). The backend gate tolerates exactly the
+// runner-starved shape on scheduled runs and nothing else.
+function productionInfraCancelled() {
+  assert.match(jobs.backend, /^          EVENT_NAME: \$\{\{ github\.event_name \}\}$/m,
+    "the backend gate must forward the event name");
+  const mapping = productionMapping("backend");
+  const tolerated = field(jobs.backend, /^          INFRA_CANCELLED_JOBS: (.+)$/m).split(",").map((job) => job.trim());
+  assert.ok(tolerated.length > 0 && tolerated.every((job) => Object.hasOwn(mapping, job)),
+    "the tolerate list must name gated jobs");
+  for (const job of tolerated) {
+    assert.match(jobs[job], /macos/,
+      `${job} is tolerated as a macOS job but its definition references no macOS runner`);
+  }
+  return tolerated;
+}
+
+// Captured verbatim from the backend gate step of run 46434135606
+// (2026-11-30, scheduled): macos-processtree and installer were abandoned by
+// the platform while still queued, macos-runtime got a runner ~10 minutes in
+// and succeeded. This is the exact needs shape the exemption must fire on.
+const abandonedRunNeeds = {
+  changes: {
+    result: "success",
+    outputs: {
+      docs: "true", sqlc: "true", scripts: "true", images: "true", e2e: "true",
+      full: "true", frontend: "true", backend: "true", runtime: "true",
+      processtree: "true", quality_only: "false", installer: "true",
+    },
+  },
+  "backend-tests": { result: "success", outputs: {} },
+  "backend-agent-tests": { result: "success", outputs: {} },
+  "backend-darwin-vet": { result: "success", outputs: {} },
+  "sqlc-check": { result: "success", outputs: {} },
+  "go-vulnerability-scan": { result: "success", outputs: {} },
+  "macos-runtime": { result: "success", outputs: {} },
+  "macos-processtree": { result: "abandoned", outputs: {} },
+  "windows-execenv": { result: "success", outputs: {} },
+  "script-checks": { result: "success", outputs: {} },
+  installer: { result: "abandoned", outputs: {} },
+};
+
+test("the backend gate passes the real abandoned-run shape only on scheduled runs", () => {
+  const mapping = productionMapping("backend");
+  const opts = { event: "schedule", infraCancelledJobs: productionInfraCancelled() };
+  checkGate(abandonedRunNeeds, mapping, opts);
+  // Without the schedule context the same shape stays fail-closed, reporting
+  // the production result value verbatim.
+  assert.throws(() => checkGate(abandonedRunNeeds, mapping), /macos-processtree: expected success, got abandoned/);
+});
+
+test("the backend gate tolerates only macOS fleet jobs abandoned while queued on scheduled runs", () => {
+  const mapping = productionMapping("backend");
+  const infraCancelled = productionInfraCancelled();
+  const scheduled = () => productionNeeds("backend", decideScopes("schedule", {}));
+  const opts = { event: "schedule", infraCancelledJobs: infraCancelled };
+  // Both spellings of the runner-starved result are tolerated: "abandoned" is
+  // what the needs context reports, "cancelled" is the documented enum value
+  // for the same platform give-up.
+  for (const result of ["cancelled", "abandoned"]) {
+    for (const job of infraCancelled) {
+      const input = scheduled();
+      input[job].result = result;
+      checkGate(input, mapping, opts);
+    }
+    // All of them at once still passes — the real 2026-11-30/12-01 queue shape.
+    const allTolerated = scheduled();
+    for (const job of infraCancelled) allTolerated[job].result = result;
+    checkGate(allTolerated, mapping, opts);
+  }
+
+  // Everything else stays fail-closed.
+  for (const job of Object.keys(mapping)) {
+    for (const result of ["cancelled", "abandoned"]) {
+      const tolerated = scheduled();
+      tolerated[job].result = result;
+      if (infraCancelled.includes(job)) {
+        // Not on a scheduled run, and not without an explicit tolerate list.
+        assert.throws(() => checkGate(tolerated, mapping, { event: "push", infraCancelledJobs: infraCancelled }), new RegExp(job));
+        assert.throws(() => checkGate(tolerated, mapping, { event: "schedule" }), new RegExp(job));
+        // An unselected job must not slip through the exemption either, even
+        // on a scheduled run: construct a run where every scope is filtered
+        // out, then abandon a tolerated job — expected "skipped", so the
+        // tolerated result is still a rejection.
+        const unselected = productionNeeds("backend", decideScopes("pull_request", filterFiles([])));
+        unselected[job].result = result;
+        assert.throws(() => checkGate(unselected, mapping, opts), new RegExp(job));
+      } else {
+        assert.throws(() => checkGate(tolerated, mapping, opts), new RegExp(job));
+      }
+    }
+    // A real failure is never tolerated, macOS fleet included.
+    const failed = scheduled();
+    failed[job].result = "failure";
+    assert.throws(() => checkGate(failed, mapping, opts), new RegExp(job));
+  }
+});
+
+test("the gate CLI passes the scheduled tolerate list through env", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "ci-scope-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const script = fileURLToPath(new URL("./ci-scope.mjs", import.meta.url));
+  // Run 46434135606's production shape: two abandoned macOS fleet jobs, the
+  // rest green, on a scheduled run.
+  const run = spawnSync(process.execPath, [script, "gate"], {
+    env: {
+      ...process.env,
+      NEEDS_JSON: JSON.stringify(abandonedRunNeeds),
+      JOB_SCOPES: JSON.stringify(productionMapping("backend")),
+      EVENT_NAME: "schedule",
+      INFRA_CANCELLED_JOBS: productionInfraCancelled().join(", "),
+    },
+    encoding: "utf8",
+  });
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stderr, /macos-processtree: abandoned while queued/);
+  assert.match(run.stdout, /All selected CI jobs succeeded/);
+});
+
 // The gates trust job results, and continue-on-error reports a failed step as
 // a success, so a gate cannot see a failure behind it.
 test("no gated job or shared quality step continues past a failure", () => {
