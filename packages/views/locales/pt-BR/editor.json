@@ -180,6 +180,22 @@
     "export_svg": "Baixar SVG",
     "export_source": "Baixar .mmd"
   },
+  "code_diff": {
+    "view_changes": "Ver alterações de código",
+    "title": "Alterações de código",
+    "files": "{{count}} arquivos",
+    "file_list": "Arquivos alterados",
+    "binary": "Arquivo binário",
+    "renamed": "Renomeado",
+    "empty": "Este diff não tem alterações de arquivos.",
+    "parse_failed": "Não foi possível analisar este diff. Baixe o arquivo.",
+    "unified": "Unificado",
+    "split": "Dividido",
+    "collapse_file": "Recolher arquivo",
+    "expand_file": "Expandir arquivo",
+    "expand_context": "Mostrar {{count}} linhas inalteradas",
+    "render_failed": "Não foi possível renderizar este arquivo."
+  },
   "table": {
     "reset_widths": "Redefinir larguras",
     "expand": "Expandir tabela",

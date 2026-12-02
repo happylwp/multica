@@ -14,6 +14,8 @@
     "apps": "Apps",
     "settings": "Configurações",
     "views": "Visualizações",
+    "assets": "Ativos",
+    "orchestration": "Orquestração",
     "docs": "Documentos"
   },
   "tab": {
@@ -104,6 +106,8 @@
     "label": "Navegação do app",
     "sheet_description": "Alterne entre visualizações e espaços de trabalho.",
     "work": "Tarefas",
+    "orchestration": "Fluxos",
+    "assets": "Ativos",
     "team": "Equipe",
     "chat": "Chat",
     "autopilots": "Auto",
@@ -265,6 +269,30 @@
   "object_page": {
     "toggle_panel": "Alternar barra lateral direita",
     "properties": "Propriedades"
+  },
+  "orchestration": {
+    "title": "Orquestração",
+    "description": "As raias são cadeias de tarefas pai; as colunas são estágios; as etiquetas separam espera de bloqueio.",
+    "focus_active": "Focar cadeias ativas",
+    "filter_waiting": "aguardando",
+    "filter_blocked_waiting": "bloqueado · aguardando",
+    "filter_blocked": "bloqueado",
+    "filter_pending": "precisa de decisão",
+    "filter_in_progress": "em andamento",
+    "filter_in_review": "em revisão",
+    "filter_done": "concluído",
+    "stats": "aguardando {{waiting}} · bloqueado {{stalled}} · precisa de decisão {{pending}}",
+    "loading": "Carregando o grafo do espaço de trabalho...",
+    "load_error": "Não foi possível carregar as tarefas para o grafo.",
+    "retry": "Tentar novamente",
+    "refresh": "Atualizar",
+    "canvas_label": "Grafo de orquestração de tarefas",
+    "phase_ph0": "Entrada",
+    "phase_ph1": "Implementação",
+    "phase_ph2": "Revisão",
+    "phase_ph3": "Teste",
+    "phase_ph4": "Lançamento",
+    "phase_ph5": "Aceitação"
   },
   "feature_intro": {
     "read_docs": "Ler a documentação",
