@@ -207,6 +207,74 @@ for (const gate of ["frontend", "backend"]) {
   });
 }
 
+// This fork's scheduled full runs queue for GitHub-hosted macOS runners at low
+// priority, and the platform cancels a job that never gets a runner after ~15
+// queued minutes with zero steps run — capacity, not a regression. The backend
+// gate tolerates exactly that shape on scheduled runs and nothing else.
+function productionInfraCancelled() {
+  assert.match(jobs.backend, /^          EVENT_NAME: \$\{\{ github\.event_name \}\}$/m,
+    "the backend gate must forward the event name");
+  return field(jobs.backend, /^          INFRA_CANCELLED_JOBS: (.+)$/m).split(",");
+}
+
+test("the backend gate tolerates only macOS fleet jobs cancelled while queued on scheduled runs", () => {
+  const mapping = productionMapping("backend");
+  const infraCancelled = productionInfraCancelled();
+  assert.ok(infraCancelled.length > 0 && infraCancelled.every((job) => mapping[job]),
+    "the tolerate list must name gated macOS jobs");
+  const scheduled = () => productionNeeds("backend", decideScopes("schedule", {}));
+  const opts = { event: "schedule", infraCancelledJobs: infraCancelled };
+
+  // The tolerated shape: a selected macOS job cancelled before it started.
+  for (const job of infraCancelled) {
+    const input = scheduled();
+    input[job].result = "cancelled";
+    checkGate(input, mapping, opts);
+  }
+  // All of them at once still passes — the real 2026-11-30/12-01 queue shape.
+  const allCancelled = scheduled();
+  for (const job of infraCancelled) allCancelled[job].result = "cancelled";
+  checkGate(allCancelled, mapping, opts);
+
+  // Everything else stays fail-closed.
+  for (const job of Object.keys(mapping)) {
+    const cancelled = scheduled();
+    cancelled[job].result = "cancelled";
+    if (infraCancelled.includes(job)) {
+      // Not on a scheduled run, and not without an explicit tolerate list.
+      assert.throws(() => checkGate(cancelled, mapping, { event: "push", infraCancelledJobs: infraCancelled }), new RegExp(job));
+      assert.throws(() => checkGate(cancelled, mapping, { event: "schedule" }), new RegExp(job));
+    } else {
+      assert.throws(() => checkGate(cancelled, mapping, opts), new RegExp(job));
+    }
+    // A real failure is never tolerated, macOS fleet included.
+    const failed = scheduled();
+    failed[job].result = "failure";
+    assert.throws(() => checkGate(failed, mapping, opts), new RegExp(job));
+  }
+});
+
+test("the gate CLI passes the scheduled tolerate list through env", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "ci-scope-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const script = fileURLToPath(new URL("./ci-scope.mjs", import.meta.url));
+  const needs = productionNeeds("backend", decideScopes("schedule", {}));
+  needs["macos-processtree"].result = "cancelled";
+  const run = spawnSync(process.execPath, [script, "gate"], {
+    env: {
+      ...process.env,
+      NEEDS_JSON: JSON.stringify(needs),
+      JOB_SCOPES: JSON.stringify(productionMapping("backend")),
+      EVENT_NAME: "schedule",
+      INFRA_CANCELLED_JOBS: productionInfraCancelled().join(","),
+    },
+    encoding: "utf8",
+  });
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stderr, /macos-processtree: cancelled while queued/);
+  assert.match(run.stdout, /All selected CI jobs succeeded/);
+});
+
 // The gates trust job results, and continue-on-error reports a failed step as
 // a success, so a gate cannot see a failure behind it.
 test("no gated job or shared quality step continues past a failure", () => {
