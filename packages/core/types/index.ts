@@ -135,6 +135,13 @@ export type {
 } from "./asset-profile";
 export type { Workspace, WorkspaceRepo, WorkspaceMcpServer, Member, MemberRole, User, MemberWithUser, Invitation, ShareLink, ShareLinkInfo } from "./workspace";
 export type {
+  AccountDeletionWorkspace,
+  AccountDeletionBlockerKind,
+  AccountDeletionBlocker,
+  AccountDeletionPreflight,
+  AccountDeletionErrorCode,
+} from "./account-deletion";
+export type {
   PluginInstallation,
   PluginConfigField,
   PluginConfigFieldType,
@@ -454,6 +461,7 @@ export type {
   WorkspacePlanLimits,
   WorkspaceAutopilotAddonSummary,
   WorkspaceAutopilotAddonPrice,
+  WorkspaceLaunchDiscount,
   CreateWorkspaceAutopilotAddonCheckoutRequest,
   CreateWorkspaceAutopilotAddonCheckoutResponse,
   WorkspaceAutopilotAddonCheckoutStatus,
@@ -478,6 +486,7 @@ export type {
   WorkspaceFeatures,
   WorkspaceFeatureLimits,
   MemberLimit,
+  GuestLimit,
   StorageUsage,
   AppCallUsage,
   AppCallMemberUsage,
