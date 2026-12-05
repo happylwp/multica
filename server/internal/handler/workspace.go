@@ -1865,7 +1865,7 @@ func (h *Handler) deleteWorkspaceDataTimed(ctx context.Context, wsID pgtype.UUID
 		},
 		{
 			name: "delete asset profiles",
-			run:  func() error { return qtx.DeleteWorkspaceAssetProfiles(ctx, requester.WorkspaceID) },
+			run:  func() error { return qtx.DeleteWorkspaceAssetProfiles(ctx, wsID) },
 		},
 		{
 			name: "delete plugin data",
