@@ -4,6 +4,8 @@
 
 - 流程基线：MARO-533（multica 上游同步 2026-11-25 实践固化）
 - 守护检查：MARO-535（fork 迁移序号守护脚本，2026-11-26 固化为例行步骤，实现见 `scripts/check-fork-migration-guard.mjs`）
+- 验证前提：MARO-636（Node ≥22 验证前提固化，2026-12-05，实现见本文第 7 节与 `scripts/check.sh` 前置检查）
+- 引用基线：MARO-636 债务项 2（审查以远端引用为准，2026-12-05 固化，见本文第 8 节）
 - 最后核对日期：2026-11-26，核对基线 `fork/main` = `61f2fc81a`（当时 784 个 migrations、fork 侧最大序号 904、上游最大序号 755、裕度 145）
 
 ## 1. 目的与适用范围
@@ -170,3 +172,41 @@ node scripts/check-fork-migration-guard.mjs --ref <分支> --upstream <引用>  
 ## 6. 同步 issue 编写要求
 
 凡新开上游同步 issue（含 autopilot 定时生成的同步任务），其「执行步骤」必须包含与 4.7 等价的守护检查步骤（合并推送之后、总结之前运行 `node scripts/check-fork-migration-guard.mjs`，并写明退出码处置规则），不得省略。建议直接引用本文档（`docs/upstream-sync.md`）作为步骤来源。
+
+同步 issue 的验证阶段（测试验证、本地 CI 复跑）必须声明第 7 节的 Node ≥22 前提，不得在默认 shell Node 下执行验证命令后把失败上报为同步引入的回归。
+
+## 7. 验证环境前提：Node ≥22（例行必守）
+
+**适用范围：** 同步后的全部本地验证命令——`pnpm typecheck` / `turbo typecheck`、`pnpm test` / `turbo test`、`bash scripts/check.sh`（完整管线）——以及任何「本地复跑 CI」场景。CI 在 Node 22 下执行（`turbo.json` 的 `globalDependencies` 已钉住 `.github/workflows/ci.yml`），本地复跑必须对齐同一运行时，否则结果不可比。
+
+**依据（三处一致声明）：**
+
+| 来源 | 声明 |
+| --- | --- |
+| 根 `package.json` | `"engines": { "node": ">=22" }` |
+| `.nvmrc` | `22` |
+| CI（`.github/workflows/ci.yml`） | Node 22 工具链 |
+
+**为什么必须固化（反面案例，MARO-634 阶段 3，2026-12-05）：** npm/pnpm 默认不强制 `engines`，默认 shell 的 Node v18.20.3 得不到任何拦截，管线一路跑到 `@multica/web#typegen` 才失败，报错指向 Next.js 版本要求，**表面上像同步引入的代码回归**；同一 worktree 在 Node v22.20.0 下 `turbo typecheck` 14/14 任务全绿（27.8s）。根因：Next.js 硬性要求 Node ≥20.9.0。
+
+**固化机制：**
+
+1. `bash scripts/check.sh` 第 0a 步已内置前置检查：Node 不在 PATH 或主版本 < 22 时立即明确报错退出（提示 `nvm use`），不再让旧版本漏进管线深处产生误导性报错。
+2. 直接运行 `pnpm typecheck` / `turbo typecheck` 等命令的场景**没有**脚本拦截，靠本节约束：执行前先确认 `node --version` ≥ 22。
+3. 版本切换：仓库根有 `.nvmrc`（值 22），`nvm use` 即可；无 nvm 的环境安装任意 Node ≥22 并确保其在 PATH 首位。
+
+**执行口诀：** 验证前先 `node --version`；看到 `v18.x` 或更低，先 `nvm use` 再跑验证；`check.sh` 会自己拦，手跑 turbo/pnpm 靠自觉。
+
+## 8. 审查引用基线：以远端引用为准（例行必守）
+
+**规则：** 同步流程的一切审查与验证判断——合并前 review、冲突预检、守护检查、推送验证——**以远端真实状态为准**：通常即经 4.1 fetch 刷新的 tracking 引用 `origin/main`、`fork/main`；唯一例外是 4.6 的一次性 URL 推送场景，此时本地 tracking 不更新，以 `git ls-remote` 的实时返回值为准（4.6 已有指引）。本地分支状态（本地 `main` 引用指向、HEAD 所在分支）不作为判断依据，审查时也不因本地分支偏离远端而产生告警或阻塞结论。
+
+**为什么必须固化（反面案例，MARO-625 阶段 2，2026-12-04）：** 本地 `main` 一度停在 `620b269`（落后远端 100+ 提交）、HEAD 挂在无关工作分支 `ci/schedule-macos-queue-guard`。远端正确性不受任何影响，但每轮审查都要专门解释这组本地噪音。同步流程（第 4 节）本来就是纯引用操作，用的是 `fork/main` / `origin/main`，本地分支状态从一开始就不该进入判断链。
+
+**既有偏离的清理（2026-12-05 已由测试验证执行并验收）：**
+
+```bash
+git fetch fork main && git branch -f main fork/main   # 不 checkout、不影响 HEAD 所在工作区分支
+```
+
+注意该对齐是一次性快照：此后本地 `main` 仍会随时间再次落后于远端，属正常现象——**规则本身是「不作为依据」，而不是「保持本地 main 最新」**；再次出现本地偏离时无需清理即可直接按远端引用执行同步与审查。

@@ -6,6 +6,29 @@ set -euo pipefail
 # Usage: bash scripts/check.sh
 # ==========================================================================
 
+# --------------------------------------------------------------------------
+# Step 0a: Node runtime prerequisite (fail fast with an explicit error)
+# --------------------------------------------------------------------------
+# Root package.json declares engines.node>=22 and .nvmrc pins 22; npm/pnpm do
+# not enforce engines by default, so an older default-shell Node (e.g. 18)
+# sails past this point and dies deep inside @multica/web#typegen with a
+# misleading Next.js error that reads like a code regression (MARO-636).
+NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null)" || NODE_MAJOR=""
+# Fail closed via pattern matching, not arithmetic: `[ "" -lt 22 ]` and
+# `[ "v22" -lt 22 ]` both exit 2 ("integer expression expected"), which an
+# `if` treats as false — silently waving a broken version probe through.
+# Any non-numeric or missing result lands in the reject arm; the numeric arm
+# below matches exactly 0-21, so 22+ falls through and passes.
+case "$NODE_MAJOR" in
+  ''|*[!0-9]*|[0-9]|[01][0-9]|2[01])
+    echo "ERROR: Node >= 22 is required (engines.node>=22, .nvmrc pins 22)."
+    echo "       Found: $(node --version 2>/dev/null || echo 'node not on PATH')"
+    echo "       On older Node, @multica/web#typegen fails with a misleading Next.js error."
+    echo "       Fix: nvm use 22 (or nvm use to read .nvmrc), then re-run."
+    exit 1
+    ;;
+esac
+
 ENV_FILE="${ENV_FILE:-.env}"
 if [ ! -f "$ENV_FILE" ]; then
   echo "Missing env file: $ENV_FILE"

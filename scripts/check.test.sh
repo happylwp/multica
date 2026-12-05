@@ -46,6 +46,21 @@ cat >"$TEST_DIR/bin/go" <<'FAKE'
 #!/usr/bin/env bash
 exit 0
 FAKE
+# The pipeline's Node >= 22 gate must be testable without a real old runtime:
+# default to a compliant version, and let cases override it via FAKE_NODE_VERSION.
+# HIDE_NODE=1 simulates node missing from PATH (exit 127); FAKE_NODE_MAJOR
+# overrides the raw `-p` probe output to exercise the fail-closed parsing.
+cat >"$TEST_DIR/bin/node" <<'FAKE'
+#!/usr/bin/env bash
+if [ "${HIDE_NODE:-0}" = 1 ]; then
+  exit 127
+fi
+version="${FAKE_NODE_VERSION:-22.20.0}"
+case "$*" in
+  *--version*) printf 'v%s\n' "${FAKE_NODE_VERSION_TEXT:-$version}" ;;
+  *-p*) printf '%s\n' "${FAKE_NODE_MAJOR:-${version%%.*}}" ;;
+esac
+FAKE
 cat >"$TEST_DIR/bin/curl" <<'FAKE'
 #!/usr/bin/env bash
 case "$*" in
@@ -90,7 +105,9 @@ run_case() {
   if [ "$expected_status" -eq 0 ]; then
     grep -q '^✓ All checks passed\.$' "$TEST_DIR/output" || fail "missing success footer"
     ! grep -q 'Checks FAILED' "$TEST_DIR/output" || fail "unexpected failure footer"
-  else
+  elif [ "${EXPECT_FOOTER:-1}" = 1 ]; then
+    # Failures after the cleanup trap is armed report through it. The Node and
+    # env-file gates exit before the trap exists, so they bare-exit by design.
     grep -q '^✗ Checks FAILED\.$' "$TEST_DIR/output" || fail "missing failure footer"
     ! grep -q 'All checks passed' "$TEST_DIR/output" || fail "misleading success footer"
   fi
@@ -98,6 +115,18 @@ run_case() {
   echo "$label: PASS"
 }
 
+EXPECT_FOOTER=0
+run_case 'node 18 rejected before any pipeline step' 1 '' FAKE_NODE_VERSION=18.20.3
+grep -qF 'Node >= 22 is required' "$TEST_DIR/output" || fail 'missing explicit Node gate error'
+grep -qF 'v18.20.3' "$TEST_DIR/output" || fail 'gate error omits the found version'
+run_case 'node 21 rejected at the lower bound' 1 '' FAKE_NODE_VERSION=21.7.0
+grep -qF 'v21.7.0' "$TEST_DIR/output" || fail 'node 21 gate error omits the found version'
+run_case 'non-numeric version probe fails closed' 1 '' FAKE_NODE_MAJOR='v22'
+grep -qF 'Node >= 22 is required' "$TEST_DIR/output" || fail 'non-numeric probe silently passed the gate'
+run_case 'missing node binary fails closed' 1 '' HIDE_NODE=1
+grep -qF 'node not on PATH' "$TEST_DIR/output" || fail 'missing-node error omits recovery hint'
+[ ! -s "$TEST_DIR/pnpm-calls" ] || fail 'continued past the Node gate'
+unset EXPECT_FOOTER
 run_case 'prerequisite failure' 37 '' PREREQUISITE_STATUS=37
 [ ! -s "$TEST_DIR/pnpm-calls" ] || fail 'continued after prerequisite failure'
 run_case 'guarded typecheck failure' 1 '' FAIL_PHASE=typecheck
