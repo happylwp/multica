@@ -426,6 +426,8 @@ Multiple backend replicas are safe: each replica ticks every 30 seconds and trie
 >
 > In **every** mode there is one residual window: a reply produced while *no* replica holds a live connection to that bot — all of them mid-reconnect — is not delivered. It is **counted**: the replica that routed it checks afterwards whether any replica ever claimed the delivery, and increments `multica_wecom_outbound_dropped_total{reason="no_live_connection"}` when none did, so the window can be measured on a deployment rather than guessed at. If a rare lost reply during reconnects is unacceptable, a single replica remains the most conservative deployment. Everything else (including the rollup scheduler above) is multi-replica safe.
 
+> **WeChat (iLink) bot and replica count.** The WeChat / iLink integration has no multi-replica mode: each replica starts its own in-process worker for the HTTP long-poll inbound and for outbound delivery (`server/cmd/server/main.go`), and the 24-hour session window and 10-message quota window are adapter in-memory state with no advisory-lock or lease coordination between replicas. Running more than one backend replica duplicates the long-poll connections and splits the quota windows across replicas. Run the backend as a **single replica** whenever `MULTICA_WECHAT_SECRET_KEY` is set, in every relay mode.
+
 ```sql
 SELECT plan_time, status, attempt, runner_id,
        error_code, error_msg, started_at, finished_at
