@@ -1,0 +1,54 @@
+name: AI PR Supplemental Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "目标 Pull Request 编号（例如 12）"
+        required: true
+        type: string
+
+concurrency:
+  group: ai-pr-review-${{ github.repository }}-${{ github.event.pull_request.number || inputs.pr_number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  pr-precheck-and-review:
+    name: PR Efficiency & Quality Review
+    if: vars.AI_REVIEW_DISABLED != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout PR Head
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+
+      - name: Run PR Supplemental Review Analyzer
+        id: analyze
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_PR_NUMBER: ${{ inputs.pr_number }}
+          AI_REVIEW_API_KEY: ${{ secrets.AI_REVIEW_API_KEY }}
+          AI_REVIEW_BASE_URL: ${{ secrets.AI_REVIEW_BASE_URL }}
+          AI_REVIEW_MODEL: ${{ secrets.AI_REVIEW_MODEL }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          REVIEW_OUTPUT_DIR: ${{ runner.temp }}/ai-pr-review-out
+        run: node .github/scripts/ai-pr-review.mjs
+
+      - name: Upload Structured PR Review Artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ai-pr-review-pr-${{ steps.analyze.outputs.pr_number }}
+          path: |
+            ${{ runner.temp }}/ai-pr-review-out/pr-review-report.json
+            ${{ runner.temp }}/ai-pr-review-out/pr-review-report.md
+          retention-days: 14
+          if-no-files-found: error
